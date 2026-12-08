@@ -196,18 +196,31 @@ async function load(){
 /* ---- ticker lookup for news without a symbol ---- */
 let symCache=ls.get("radar-sym",{}),trCache=ls.get("radar-tr",{}),enriching=false,rt=0;
 const STOP=/^(US|U\.S\.|Fed|Stocks?|Wall Street|Dow|S&P|Nasdaq|NYSE|Markets?|Oil|Gold|Bitcoin|China|Europe|Trump|Biden|Treasury|Analysts?|Investors?|Exclusive|Breaking|Update|Why|How|What|Here|These|This|Top|Big|Major|The|A|An)$/i;
-function subject(h){
- const m=h.match(/^([A-Z][\w&.'’-]*(?:\s+(?:[A-Z][\w&.'’-]*|&|of|de))*?)(?:'s|’s)?\s+(?:to |agrees|acquires|acquire|buys|wins|won|announces|reports|raises|beats|completes|signs|says|launches|declares|gets|receives|shares|stock|plans|will|posts|tops|hikes|names|lands|secures|unveils|sells|enters|expands|partners|inks|nabs|clinches|boosts|lifts|approves|initiates|authorizes|unveil|in talks|nears|confirms|is |has )/);
- if(!m)return "";
- let p=m[1].replace(/\s+(Inc|Corp|Corporation|Co|Ltd|Plc|Holdings|Group|SA|NV|AG)\.?$/i,"").trim();
- if(!p||STOP.test(p)||p.length<2)return "";
- return p;
+const PLACE=/^(Australia|Australian|Japan|Japanese|China|Chinese|UK|U\.K\.|Britain|British|German|Germany|French|France|Canada|Canadian|India|Indian|Swiss|Dutch|Korea|Korean|South|Brazil|Brazilian|Saudi|Israel|Israeli|Mexico|Mexican|Italy|Italian|Spain|Spanish|US|U\.S\.|American|European|Europe|Hong|Kong|Taiwan|Taiwanese|Singapore|Nordic|Irish|Belgian|Swedish|Danish|Norwegian|Finnish|Chile|Chilean|Argentina|Argentine|Peru|Colombia|Indonesia|Indonesian|Turkey|Turkish|Russia|Russian|Africa|African|Emirati|Qatar|Kuwait)$/i;
+const VERB=/^(to|agrees?|acquires?|acquired|acquiring|buys?|bought|wins?|won|announces?|announced|reports?|raises?|beats?|completes?|completed|signs?|says|said|launches?|declares?|gets?|receives?|shares?|stock|stocks|plans?|will|posts?|tops?|hikes?|names?|lands?|secures?|unveils?|sells?|sold|enters?|expands?|partners?|inks?|nabs?|clinches?|boosts?|lifts?|approves?|approved|initiates?|authorizes?|nears?|confirms?|is|has|in|on|for|with|after|over|amid|as|at|by|from|rebuffs?|rejects?|rejected|offers?|bids?|bid|sweetens?|sweetened|takeover|deal|merger|seeks?|weighs?|explores?|considers?|backs?|faces?|cuts?|adds?|jumps?|soars?|rises?|gains?|falls?|drops?|slides?|surges?|rallies?|extends?|renews?|pays?|sets?|says?|ends?|closes?|opens?|makes?|takes?|picks?|hires?|appoints?|its|their|a|an|the|and|or|of|new|first|billion|million)$/i;
+function candidates(h){
+ const t=h.replace(/\s+[-–|]\s+[A-Z][\w .&]*$/,"");
+ const words=t.split(/\s+/);const out=[];let cur=[];
+ const flush=()=>{while(cur.length&&PLACE.test(cur[0]))cur.shift();
+  let p=cur.join(" ").replace(/\s+(Inc|Corp|Corporation|Co|Ltd|Plc|Holdings|Group|SA|NV|AG|LLC|LP)\.?$/i,"").trim();
+  if(p.length>=3&&!STOP.test(p)&&!out.includes(p))out.push(p);cur=[]};
+ for(const w0 of words){
+  const w=w0.replace(/[,:;"“”()]+/g,"").replace(/(['’]s|['’])$/,"");
+  const possessive=/['’]s?$/.test(w0.replace(/[,:;"“”()]+$/,""));
+  if(/^[A-Z][A-Za-z0-9&.\-]*$/.test(w)&&!VERB.test(w)){cur.push(w);if(possessive)flush()}
+  else if(cur.length&&/^(&|of|de)$/i.test(w))cur.push(w);
+  else flush();
+ }
+ flush();
+ return out.slice(0,3);
 }
 async function lookup(name){
  const k=name.toLowerCase();if(k in symCache)return symCache[k];
  let sym="";
  try{const r=await get("search?q="+encodeURIComponent(name));
-  const hit=(r.result||[]).find(x=>x.symbol&&!x.symbol.includes(".")&&/Common Stock|ADR|REIT/i.test(x.type||""));
+  const first=name.split(" ")[0].toLowerCase();
+  const ok=x=>x.symbol&&!x.symbol.includes(".")&&/Common Stock|ADR|REIT|Equity/i.test(x.type||"")&&!(x.symbol.length===5&&/[FY]$/.test(x.symbol))&&String(x.description||"").toLowerCase().includes(first);
+  const hit=(r.result||[]).find(ok);
   if(hit)sym=hit.symbol;}catch(e){if(e.code==="limit"||e.code==="key")throw e;return ""}
  symCache[k]=sym;ls.set("radar-sym",symCache);return sym;
 }
@@ -224,11 +237,15 @@ async function enrich(){
  if(enriching)return;enriching=true;
  try{
   let lookups=0;
-  for(const x of items){
-   if(x.tickers.length||lookups>=20)continue;
-   const name=subject(x.title);if(!name)continue;
-   if(!(name.toLowerCase() in symCache))lookups++;
-   try{const s=await lookup(name);if(s){x.tickers=[s];later()}}catch(e){break}
+  outer:for(const x of items){
+   if(x.tickers.length)continue;
+   const found=[];
+   for(const name of candidates(x.title)){
+    if(!(name.toLowerCase() in symCache)){if(lookups>=40)break outer;lookups++}
+    try{const sy=await lookup(name);if(sy&&!found.includes(sy))found.push(sy)}catch(e){break outer}
+    if(found.length>=2)break;
+   }
+   if(found.length){x.tickers=found;later()}
   }
   const todo=items.filter(x=>!trCache[x.id]).slice(0,120);
   let i=0;
