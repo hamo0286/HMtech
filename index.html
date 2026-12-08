@@ -63,6 +63,9 @@ input{font:inherit;font-size:16px;padding:9px 14px;border:1px solid var(--rule);
 .tk{font-size:19px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
 .ttl{font-weight:700;font-size:17px;margin:0 0 4px;line-height:1.5}
 .ttl.en{direction:ltr;text-align:left;font-family:"Schibsted Grotesk",system-ui,sans-serif;font-size:16px}
+.tlink{color:inherit;text-decoration:none}
+.tlink:hover .ttl,.tlink:active .ttl{text-decoration:underline}
+.more{display:inline-block;margin-top:8px;font-size:15px;font-weight:500;color:var(--brick);text-decoration:none;padding:6px 0;min-height:32px}
 .orig{margin:4px 0 0;font-size:13px;color:var(--mute);direction:ltr;text-align:left;font-family:"Schibsted Grotesk",system-ui,sans-serif}
 .det.ar{direction:rtl;text-align:right}
 .tk.none{color:var(--mute);font-size:15px}
@@ -292,9 +295,12 @@ function render(){
   const d=new Date(x.ts),dk=ymd(d);
   if(dk!==cur){if(cur)html+="</ul>";cur=dk;html+=`<h3 class="day">${esc(dayFmt.format(d))}</h3><ul class="list">`}
   const w=watched(x),t0=x.tickers[0]||"";
-  const link=/^https:\/\//.test(x.url)?`<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.source||"المصدر")}</a>`:esc(x.source);
+  const u=/^https?:\/\//i.test(x.url)?x.url.replace(/^http:/i,"https:"):"";
+  const link=esc(x.source||"");
+  const open=u?`<a class="tlink" href="${esc(u)}" target="_blank" rel="noopener">`:"",close=u?"</a>":"";
+  const more=u?`<a class="more" href="${esc(u)}" target="_blank" rel="noopener">اقرأ الخبر من المصدر ←</a>`:"";
   html+=`<li class="item${w?" watched":""}"><div class="tkcell">${t0?`<button class="star" data-star="${esc(t0)}" aria-pressed="${w}" aria-label="متابعة ${esc(t0)}">${w?"★":"☆"}</button>`:""}<div class="tk lat${x.tickers.length?"":" none"}">${esc(x.tickers.join(" · ")||(x.looked?"بدون رمز":"…"))}</div></div>
-  ${(()=>{const a=trCache[x.id];return a&&a.t?`<div><p class="ttl">${esc(a.t)}</p>${a.s?`<p class="det ar">${esc(a.s)}</p>`:""}<p class="orig">${esc(x.title)}</p></div>`:`<div><p class="ttl en">${esc(x.title)}</p>${x.summary?`<p class="det">${esc(x.summary)}</p>`:""}</div>`})()}
+  ${(()=>{const a=trCache[x.id];return a&&a.t?`<div>${open}<p class="ttl">${esc(a.t)}</p>${close}${a.s?`<p class="det ar">${esc(a.s)}</p>`:""}<p class="orig">${esc(x.title)}</p>${more}</div>`:`<div>${open}<p class="ttl en">${esc(x.title)}</p>${close}${x.summary?`<p class="det">${esc(x.summary)}</p>`:""}${more}</div>`})()}
   <div class="meta"><span class="cat ${x.cat==="acq"?"acq":x.cat==="other"?"other":""}">${esc(catName(x.cat))}</span><span class="time lat">${esc(timeFmt.format(d))}</span><span class="src">${link}</span></div></li>`;
  }
  $("list").innerHTML=html+"</ul>";
