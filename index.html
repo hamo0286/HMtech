@@ -194,7 +194,7 @@ async function load(){
  }finally{busy=false;$("go").disabled=false}
 }
 /* ---- ticker lookup for news without a symbol ---- */
-let symCache=ls.get("radar-sym",{}),trCache=ls.get("radar-tr",{}),enriching=false,rt=0;
+let symCache=ls.get("radar-sym2",{}),trCache=ls.get("radar-tr",{}),enriching=false,rt=0;
 const STOP=/^(US|U\.S\.|Fed|Stocks?|Wall Street|Dow|S&P|Nasdaq|NYSE|Markets?|Oil|Gold|Bitcoin|China|Europe|Trump|Biden|Treasury|Analysts?|Investors?|Exclusive|Breaking|Update|Why|How|What|Here|These|This|Top|Big|Major|The|A|An)$/i;
 const PLACE=/^(Australia|Australian|Japan|Japanese|China|Chinese|UK|U\.K\.|Britain|British|German|Germany|French|France|Canada|Canadian|India|Indian|Swiss|Dutch|Korea|Korean|South|Brazil|Brazilian|Saudi|Israel|Israeli|Mexico|Mexican|Italy|Italian|Spain|Spanish|US|U\.S\.|American|European|Europe|Hong|Kong|Taiwan|Taiwanese|Singapore|Nordic|Irish|Belgian|Swedish|Danish|Norwegian|Finnish|Chile|Chilean|Argentina|Argentine|Peru|Colombia|Indonesia|Indonesian|Turkey|Turkish|Russia|Russian|Africa|African|Emirati|Qatar|Kuwait)$/i;
 const VERB=/^(to|agrees?|acquires?|acquired|acquiring|buys?|bought|wins?|won|announces?|announced|reports?|raises?|beats?|completes?|completed|signs?|says|said|launches?|declares?|gets?|receives?|shares?|stock|stocks|plans?|will|posts?|tops?|hikes?|names?|lands?|secures?|unveils?|sells?|sold|enters?|expands?|partners?|inks?|nabs?|clinches?|boosts?|lifts?|approves?|approved|initiates?|authorizes?|nears?|confirms?|is|has|in|on|for|with|after|over|amid|as|at|by|from|rebuffs?|rejects?|rejected|offers?|bids?|bid|sweetens?|sweetened|takeover|deal|merger|seeks?|weighs?|explores?|considers?|backs?|faces?|cuts?|adds?|jumps?|soars?|rises?|gains?|falls?|drops?|slides?|surges?|rallies?|extends?|renews?|pays?|sets?|says?|ends?|closes?|opens?|makes?|takes?|picks?|hires?|appoints?|its|their|a|an|the|and|or|of|new|first|billion|million)$/i;
@@ -222,7 +222,7 @@ async function lookup(name){
   const ok=x=>x.symbol&&!x.symbol.includes(".")&&/Common Stock|ADR|REIT|Equity/i.test(x.type||"")&&!(x.symbol.length===5&&/[FY]$/.test(x.symbol))&&String(x.description||"").toLowerCase().includes(first);
   const hit=(r.result||[]).find(ok);
   if(hit)sym=hit.symbol;}catch(e){if(e.code==="limit"||e.code==="key")throw e;return ""}
- symCache[k]=sym;ls.set("radar-sym",symCache);return sym;
+ symCache[k]=sym;ls.set("radar-sym2",symCache);return sym;
 }
 /* ---- Arabic translation ---- */
 async function tr(text){
@@ -236,25 +236,37 @@ function later(){clearTimeout(rt);rt=setTimeout(render,250)}
 async function enrich(){
  if(enriching)return;enriching=true;
  try{
-  let lookups=0;
-  outer:for(const x of items){
-   if(x.tickers.length)continue;
-   const found=[];
-   for(const name of candidates(x.title)){
-    if(!(name.toLowerCase() in symCache)){if(lookups>=40)break outer;lookups++}
-    try{const sy=await lookup(name);if(sy&&!found.includes(sy))found.push(sy)}catch(e){break outer}
-    if(found.length>=2)break;
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  const tick=async()=>{
+   let lookups=0;
+   outer:for(const x of items){
+    if(x.tickers.length||x.looked)continue;
+    const found=[];
+    for(const name of candidates(x.title)){
+     const cached=name.toLowerCase() in symCache;
+     if(!cached){if(lookups>=50)break outer;lookups++;await sleep(1100)}
+     let sy="";
+     try{sy=await lookup(name)}
+     catch(e){if(e.code==="limit"){await sleep(8000);try{sy=await lookup(name)}catch(e2){break outer}}else break outer}
+     if(sy&&!found.includes(sy))found.push(sy);
+     if(found.length>=2)break;
+    }
+    x.looked=true;
+    if(found.length)x.tickers=found;
+    later();
    }
-   if(found.length){x.tickers=found;later()}
-  }
-  const todo=items.filter(x=>!trCache[x.id]).slice(0,120);
-  let i=0;
-  const worker=async()=>{while(i<todo.length){const x=todo[i++];
-   const src=x.title+(x.summary?"\n"+x.summary.slice(0,280):"");
-   const out=await tr(src);if(!out)continue;
-   const lines=out.split(/\n+/).map(s=>s.trim()).filter(Boolean);
-   trCache[x.id]={t:lines[0]||"",s:lines.slice(1).join(" ")};later()}};
-  await Promise.all([worker(),worker(),worker()]);
+  };
+  const trans=async()=>{
+   const todo=items.filter(x=>!trCache[x.id]).slice(0,120);
+   let i=0;
+   const worker=async()=>{while(i<todo.length){const x=todo[i++];
+    const src=x.title+(x.summary?"\n"+x.summary.slice(0,280):"");
+    const out=await tr(src);if(!out)continue;
+    const lines=out.split(/\n+/).map(s=>s.trim()).filter(Boolean);
+    trCache[x.id]={t:lines[0]||"",s:lines.slice(1).join(" ")};later()}};
+   await Promise.all([worker(),worker(),worker()]);
+  };
+  await Promise.all([tick(),trans()]);
   const keep=new Set(items.map(x=>x.id));for(const k in trCache)if(!keep.has(k))delete trCache[k];
   ls.set("radar-tr",trCache);ls.set("radar-cache",{items,last:last?last.getTime():Date.now()});
  }finally{enriching=false}
@@ -262,16 +274,18 @@ async function enrich(){
 function msg(t,err){$("msg").textContent=t;$("msg").classList.toggle("err",!!err)}
 const watched=x=>x.tickers.some(t=>watch.includes(t));
 function render(){
- const all=[{k:"all",n:"الكل"},{k:"watch",n:"★ المتابَعة"},...CATS,{k:"other",n:"أخبار أخرى"}];
+ const noTk=x=>x.looked&&!x.tickers.length;
+ const base=items.filter(x=>!noTk(x)),hiddenN=items.length-base.length;
+ const all=[{k:"all",n:"الكل"},{k:"watch",n:"★ المتابَعة"},...CATS,{k:"other",n:"أخبار أخرى"},...(hiddenN?[{k:"notk",n:"بدون رمز ("+hiddenN+")"}]:[])];
  $("chips").innerHTML=all.map(c=>`<button class="chip" data-k="${c.k}" aria-pressed="${filter===c.k}">${esc(c.n)}</button>`).join("");
- const counts=CATS.map(c=>({...c,v:items.filter(x=>x.cat===c.k).length}));const max=Math.max(1,...counts.map(c=>c.v));
+ const counts=CATS.map(c=>({...c,v:base.filter(x=>x.cat===c.k).length}));const max=Math.max(1,...counts.map(c=>c.v));
  $("tally").innerHTML=counts.map(c=>`<button class="trow ${c.k}" data-k="${c.k}"><span class="tl">${esc(c.n)}</span><span class="bar"><i style="width:${(c.v/max*100).toFixed(1)}%"></i></span><span class="tn lat">${c.v}</span></button>`).join("");
- $("stamp").innerHTML=last?`آخر تحديث: <b>${esc(timeFmt.format(last))}</b> · ${items.length} خبر في آخر 7 أيام`:"";
+ $("stamp").innerHTML=last?`آخر تحديث: <b>${esc(timeFmt.format(last))}</b> · ${base.length} خبر لشركات مدرجة في آخر 7 أيام`:"";
  const hits=items.filter(x=>fresh.has(x.id)&&watched(x));
  $("alert").hidden=!hits.length;
  if(hits.length)$("alert").textContent=`★ أخبار جديدة لشركات تتابعها: ${hits.length} — `+[...new Set(hits.flatMap(x=>x.tickers.filter(t=>watch.includes(t))))].join("، ");
  const qq=q.trim().toLowerCase();
- const vis=items.filter(x=>(filter==="all"||(filter==="watch"?watched(x):x.cat===filter))&&(!qq||(x.tickers.join(" ")+" "+x.title+" "+x.summary).toLowerCase().includes(qq)));
+ const vis=(filter==="notk"?items.filter(noTk):base).filter(x=>(filter==="all"||filter==="notk"||(filter==="watch"?watched(x):x.cat===filter))&&(!qq||(x.tickers.join(" ")+" "+x.title+" "+x.summary).toLowerCase().includes(qq)));
  if(!vis.length){$("list").innerHTML=`<p class="empty">${!key?"أضف المفتاح لعرض الأخبار.":filter==="watch"&&!watch.length?"لم تتابع أي سهم بعد. اضغط النجمة بجانب أي خبر.":items.length?"لا توجد أخبار تطابق هذا الاختيار.":"لا توجد أخبار بعد."}</p>`;return}
  let html="",cur="";
  for(const x of vis){
@@ -279,7 +293,7 @@ function render(){
   if(dk!==cur){if(cur)html+="</ul>";cur=dk;html+=`<h3 class="day">${esc(dayFmt.format(d))}</h3><ul class="list">`}
   const w=watched(x),t0=x.tickers[0]||"";
   const link=/^https:\/\//.test(x.url)?`<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.source||"المصدر")}</a>`:esc(x.source);
-  html+=`<li class="item${w?" watched":""}"><div class="tkcell">${t0?`<button class="star" data-star="${esc(t0)}" aria-pressed="${w}" aria-label="متابعة ${esc(t0)}">${w?"★":"☆"}</button>`:""}<div class="tk lat${x.tickers.length?"":" none"}">${esc(x.tickers.join(" · ")||"بدون رمز")}</div></div>
+  html+=`<li class="item${w?" watched":""}"><div class="tkcell">${t0?`<button class="star" data-star="${esc(t0)}" aria-pressed="${w}" aria-label="متابعة ${esc(t0)}">${w?"★":"☆"}</button>`:""}<div class="tk lat${x.tickers.length?"":" none"}">${esc(x.tickers.join(" · ")||(x.looked?"بدون رمز":"…"))}</div></div>
   ${(()=>{const a=trCache[x.id];return a&&a.t?`<div><p class="ttl">${esc(a.t)}</p>${a.s?`<p class="det ar">${esc(a.s)}</p>`:""}<p class="orig">${esc(x.title)}</p></div>`:`<div><p class="ttl en">${esc(x.title)}</p>${x.summary?`<p class="det">${esc(x.summary)}</p>`:""}</div>`})()}
   <div class="meta"><span class="cat ${x.cat==="acq"?"acq":x.cat==="other"?"other":""}">${esc(catName(x.cat))}</span><span class="time lat">${esc(timeFmt.format(d))}</span><span class="src">${link}</span></div></li>`;
  }
